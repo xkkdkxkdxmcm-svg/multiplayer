@@ -2,7 +2,6 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
@@ -27,11 +26,79 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Dosyalari tara ve otomatik duzenle
+        run: |
+          echo "===== REPODAKI DOSYALAR ====="
+          find . -type f -not -path './.git/*' -not -path './node_modules/*' | sort
+          echo "============================="
+
+          search() {
+            find . -type f -not -path './.git/*' -not -path './node_modules/*' -not -path './android/*' "$@"
+          }
+
+          IDX=""
+          while IFS= read -r f; do
+            if grep -q 'peerjs.min.js' "$f" 2>/dev/null; then IDX="$f"; break; fi
+          done < <(search -iname 'index.htm*')
+          if [ -z "$IDX" ]; then
+            IDX=$(search -iname 'index.htm*' | head -n 1)
+          fi
+
+          if [ -z "$IDX" ]; then
+            echo "::error::index.html hic bulunamadi. Oyun kodunu index.html adiyla repoya ekle."
+            exit 1
+          fi
+          echo "index.html bulundu: $IDX"
+
+          mkdir -p www
+          if [ "$(realpath -m "$IDX")" != "$(realpath -m www/index.html)" ]; then
+            cp "$IDX" www/index.html
+          fi
+
+          sed -i '/^[`][`][`]/d' www/index.html
+
+          if ! grep -qi '</html>' www/index.html; then
+            echo "::error::index.html eksik yapistirilmis (sonunda </html> yok). Kodun tamamini kopyala."
+            exit 1
+          fi
+
+          rm -f package.json package-lock.json capacitor.config.ts capacitor.config.js
+          rm -rf android
+
+          cat > package.json <<'EOF'
+          {
+            "name": "tank-savasi",
+            "version": "1.0.0",
+            "private": true,
+            "dependencies": {
+              "@capacitor/android": "^7.0.0",
+              "@capacitor/cli": "^7.0.0",
+              "@capacitor/core": "^7.0.0",
+              "peerjs": "^1.5.4"
+            }
+          }
+          EOF
+
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.asso.tanksavasi",
+            "appName": "Tank Savasi",
+            "webDir": "www",
+            "server": {
+              "androidScheme": "https"
+            }
+          }
+          EOF
+
+          echo "Dosyalar hazir."
+
       - name: Paketleri kur
         run: npm install
 
       - name: PeerJS dosyasini oyuna kopyala
-        run: cp node_modules/peerjs/dist/peerjs.min.js www/peerjs.min.js
+        run: |
+          test -f node_modules/peerjs/dist/peerjs.min.js
+          cp node_modules/peerjs/dist/peerjs.min.js www/peerjs.min.js
 
       - name: Android projesini olustur
         run: npx cap add android
